@@ -366,7 +366,7 @@ android {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else null
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         create("rawRelease") {
@@ -374,7 +374,7 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             // Raw variant — no code/resource shrinking, no ProGuard/R8
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else null
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else signingConfigs.getByName("debug")
             // proguardFiles from initWith are ignored when minify is off
         }
         debug {
