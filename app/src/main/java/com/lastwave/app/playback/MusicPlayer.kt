@@ -1,8 +1,5 @@
 package com.lastwave.app.playback
 
-import android.animation.Animator
-import android.animation.AnimatorListenerAdapter
-import android.animation.ValueAnimator
 import android.content.Context
 import android.content.Intent
 import android.media.AudioDeviceInfo
@@ -13,7 +10,6 @@ import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
 import android.os.SystemClock
-import android.view.animation.LinearInterpolator
 import androidx.annotation.MainThread
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -679,7 +675,7 @@ class MusicPlayer @Inject constructor(
             context = appContext,
             audioManager = audioManager,
             isPauseOnZeroVolumeEnabled = { pauseOnZeroVolumePref && !isCasting },
-            isPlaying = { _state.value.isPlaying && pauseFadeAnimator == null },
+            isPlaying = { _state.value.isPlaying && !isPauseFadeActive },
             onPausePlayback = { onMain { pauseTransport(animate = false, zeroVolumeInitiated = true) } },
             onResumePlayback = { resume() },
         )
@@ -691,8 +687,11 @@ class MusicPlayer @Inject constructor(
         else -> oneTimeShuffleActive
     }
 
-    internal var pauseFadeAnimator: ValueAnimator? = null
+    internal var pauseFadeJob: Job? = null
         private set
+    private var pendingPauseFadeComplete: (() -> Unit)? = null
+    private var pendingPauseFadeCleanup: (() -> Unit)? = null
+    internal val isPauseFadeActive: Boolean get() = pauseFadeJob?.isActive == true
     /** Every ExoPlayer audio sink, so DAC routing/rate follow player rebuilds. */
     internal val audioSinks = CopyOnWriteArrayList<NativeProcessingAudioSink>()
     internal val playerToSink = java.util.Collections.synchronizedMap(java.util.WeakHashMap<Player, NativeProcessingAudioSink>())
@@ -2709,7 +2708,7 @@ class MusicPlayer @Inject constructor(
                     // stale value emitted while a newer one is pending.
                     if (appVolumePersistJob?.isActive == true) return@onMain
                     if (kotlin.math.abs(vol - appVolume) < 1e-4f && _state.value.appVolume == appVolume) return@onMain
-                    pauseFadeAnimator?.end()
+                    endPauseFade()
                     appVolume = vol
                     _state.update { if (it.isCasting) it else it.copy(appVolume = vol) }
                     if (playerDelegate.isInitialized()) {
@@ -3608,7 +3607,10 @@ class MusicPlayer @Inject constructor(
         val before = _state.value
         val mediaId = before.current?.mediaIdKey() ?: return null
         val casting = isCasting
-        pauseFadeAnimator?.let { it.end(); return null }
+        if (isPauseFadeActive) {
+            endPauseFade()
+            return null
+        }
         val resolving = resolvingMediaIds[mediaId] == playRequestGeneration.get()
         val wantedPlayback = before.isPlaying || resolving || (!casting && before.isBuffering &&
             (playbackRecoveryJob?.isActive == true || (playerDelegate.isInitialized() && player.playWhenReady &&
@@ -3630,7 +3632,7 @@ class MusicPlayer @Inject constructor(
 
     @MainThread
     private fun pauseTransport(animate: Boolean, zeroVolumeInitiated: Boolean = false) {
-        if (!zeroVolumeInitiated && pauseFadeAnimator != null) return
+        if (!zeroVolumeInitiated && isPauseFadeActive) return
         cancelPauseFade()
         if (!zeroVolumeInitiated) {
             zeroVolumePlaybackObserver.onManualAction()
@@ -3655,36 +3657,61 @@ class MusicPlayer @Inject constructor(
         if (animate && !isCasting && playerDelegate.isInitialized() && player.isPlaying) {
             val volumes = listOfNotNull(player, outgoingPlayer, currentStandby())
                 .distinct().associateWith { it.volume }
-            val animator = ValueAnimator.ofFloat(1f, 0f).apply {
-                duration = 450L
-                interpolator = LinearInterpolator()
-                addUpdateListener { animation ->
-                    val gain = animation.animatedValue as Float
-                    volumes.forEach { (deck, volume) -> deck.volume = volume * gain }
-                    autoMixCoordinator.get().setBaseVolume(appVolume * gain)
-                }
-                addListener(object : AnimatorListenerAdapter() {
-                    override fun onAnimationEnd(animation: Animator) {
-                        if (pauseFadeAnimator === animation) {
-                            pauseFadeAnimator = null
-                            completePause()
-                        }
-                        volumes.forEach { (deck, volume) -> runCatching { deck.volume = volume } }
-                        autoMixCoordinator.get().setBaseVolume(appVolume)
-                    }
-                })
+            val restoreVolumes = {
+                volumes.forEach { (deck, volume) -> runCatching { deck.volume = volume } }
+                runCatching { autoMixCoordinator.get().setBaseVolume(appVolume) }
+                Unit
             }
-            pauseFadeAnimator = animator
-            animator.start()
+            pendingPauseFadeComplete = completePause
+            pendingPauseFadeCleanup = restoreVolumes
+            val startMs = SystemClock.elapsedRealtime()
+            val durationMs = 450L
+            // Drive the fade with a wall-clock coroutine instead of ValueAnimator:
+            // some OEMs suspend Choreographer VSYNC callbacks ~20-30s after the
+            // activity is backgrounded, stalling onAnimationEnd until re-entry.
+            pauseFadeJob = applicationScope.launch(Dispatchers.Main.immediate) {
+                while (true) {
+                    val elapsed = (SystemClock.elapsedRealtime() - startMs).coerceAtLeast(0L)
+                    if (elapsed >= durationMs) break
+                    val gain = 1f - (elapsed.toFloat() / durationMs)
+                    volumes.forEach { (deck, volume) -> runCatching { deck.volume = volume * gain } }
+                    runCatching { autoMixCoordinator.get().setBaseVolume(appVolume * gain) }
+                    delay(16L)
+                }
+                val onComplete = pendingPauseFadeComplete
+                pauseFadeJob = null
+                pendingPauseFadeComplete = null
+                pendingPauseFadeCleanup = null
+                onComplete?.invoke()
+                restoreVolumes()
+            }
         } else {
             completePause()
         }
     }
 
+    @MainThread
+    internal fun endPauseFade() {
+        val job = pauseFadeJob
+        val complete = pendingPauseFadeComplete
+        val cleanup = pendingPauseFadeCleanup
+        pauseFadeJob = null
+        pendingPauseFadeComplete = null
+        pendingPauseFadeCleanup = null
+        job?.cancel()
+        complete?.invoke()
+        cleanup?.invoke()
+    }
+
+    @MainThread
     private fun cancelPauseFade() {
-        val animator = pauseFadeAnimator
-        pauseFadeAnimator = null
-        animator?.cancel()
+        val job = pauseFadeJob
+        val cleanup = pendingPauseFadeCleanup
+        pauseFadeJob = null
+        pendingPauseFadeComplete = null
+        pendingPauseFadeCleanup = null
+        job?.cancel()
+        cleanup?.invoke()
     }
 
     fun setAppVolume(volume: Float) = onMain {
@@ -3697,7 +3724,7 @@ class MusicPlayer @Inject constructor(
             castPlayback?.setVolume(clamped)
             return@onMain
         }
-        pauseFadeAnimator?.end()
+        endPauseFade()
         appVolume = clamped
         _state.update { it.copy(appVolume = clamped) }
         if (playerDelegate.isInitialized()) {
@@ -3717,7 +3744,7 @@ class MusicPlayer @Inject constructor(
     }
 
     fun togglePlayPause() = onMain {
-        if (pauseFadeAnimator != null) {
+        if (isPauseFadeActive) {
             resume()
             return@onMain
         }

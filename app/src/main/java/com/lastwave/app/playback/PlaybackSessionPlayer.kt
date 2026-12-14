@@ -310,6 +310,7 @@ internal class PlaybackSessionPlayer(
                     engine.seekTo(positionMs)
                 }
             }
+            Player.COMMAND_SEEK_TO_DEFAULT_POSITION -> engine.seekTo(0L)
             else -> {
                 if (positionMs != C.TIME_UNSET) {
                     engine.seekTo(positionMs.coerceAtLeast(0L))
