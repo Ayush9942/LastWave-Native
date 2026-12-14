@@ -360,11 +360,13 @@ android {
     nativeVaultCertPrefix = effectiveCertPrefix
     nativeVaultSecret = addonClientSecret
 
+    val hasReleaseSigning = releaseKeystoreFile != null && releaseKeystoreFile.exists() && storePasswordProp.isNotBlank()
+
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = signingConfigs.getByName("release_config")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else null
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         create("rawRelease") {
@@ -372,7 +374,7 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             // Raw variant — no code/resource shrinking, no ProGuard/R8
-            signingConfig = signingConfigs.getByName("release_config")
+            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else null
             // proguardFiles from initWith are ignored when minify is off
         }
         debug {
