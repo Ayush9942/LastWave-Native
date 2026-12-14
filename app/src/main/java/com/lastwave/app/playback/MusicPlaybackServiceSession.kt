@@ -83,11 +83,15 @@ import kotlin.math.abs
 
 
 
-internal fun MusicPlaybackService.handleWaveWidgetMediaButton(intent: Intent) {
+internal fun MusicPlaybackService.handleMediaButtonIntent(intent: Intent) {
         @Suppress("DEPRECATION")
         val event = intent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT) ?: return
         if (event.action != KeyEvent.ACTION_DOWN) return
         when (event.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY -> musicPlayer.resume()
+            KeyEvent.KEYCODE_MEDIA_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_STOP,
+            -> musicPlayer.pause()
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
             KeyEvent.KEYCODE_HEADSETHOOK,
             -> musicPlayer.togglePlayPause()

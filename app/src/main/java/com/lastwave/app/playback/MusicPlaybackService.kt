@@ -595,8 +595,15 @@ class MusicPlaybackService : MediaLibraryService() {
         if (!promoted && intent?.action == null) return START_NOT_STICKY
         when (intent?.action) {
             Intent.ACTION_MEDIA_BUTTON -> {
-                if (fromWaveWidget) handleWaveWidgetMediaButton(intent)
-                else super.onStartCommand(intent, flags, startId)
+                // Manifest MediaButtonReceiver, WaveWidget, and OEM headset routers
+                // deliver ACTION_MEDIA_BUTTON without a Media3 session URI (data == null),
+                // which MediaSessionService.onStartCommand ignores.
+                if (fromWaveWidget || intent.data == null) {
+                    handleMediaButtonIntent(intent)
+                    demoteIfIdle()
+                } else {
+                    super.onStartCommand(intent, flags, startId)
+                }
             }
             MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH -> playAndroidAutoSearch(
                 intent.getStringExtra(android.app.SearchManager.QUERY).orEmpty(), intent.extras,

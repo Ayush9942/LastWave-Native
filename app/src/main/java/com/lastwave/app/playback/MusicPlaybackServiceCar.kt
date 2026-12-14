@@ -135,7 +135,14 @@ internal fun MusicPlaybackService.notifyChildrenChangedSafely(parentId: String) 
 internal fun MusicPlaybackService.isAllowedMediaClient(clientPackageName: String, clientUid: Int): Boolean = runCatching {
         // System_server sometimes proxies browse connections (notably some
         // Android Auto ROMs); always allow it.
-        if (clientUid == android.os.Process.SYSTEM_UID || clientUid == android.os.Process.myUid()) return@runCatching true
+        if (clientUid == android.os.Process.SYSTEM_UID ||
+            clientUid == android.os.Process.myUid() ||
+            clientUid == 1002
+        ) return@runCatching true
+        // Android's platform MediaSession bridge (Bluetooth AVRCP / legacy controllers)
+        if (clientPackageName == "android.media.session.MediaController" ||
+            clientPackageName == "com.android.bluetooth"
+        ) return@runCatching true
         // Android Auto projection & automotive packages
         if (clientPackageName == "com.google.android.projection.gearhead" ||
             clientPackageName == "com.google.android.carprojection" ||
