@@ -249,15 +249,12 @@ jobs:
           echo "Building APK for LastWave v$VERSION"
           if [ -f "app/build/outputs/apk/release/app-release-signed.apk" ]; then
             cp app/build/outputs/apk/release/app-release-signed.apk final_apk/LastWave-v${VERSION}-release.apk
-          elif [ -f "app/build/outputs/apk/release/app-release.apk" ]; then
-            cp app/build/outputs/apk/release/app-release.apk final_apk/LastWave-v${VERSION}-release.apk
           else
-            cp app/build/outputs/apk/release/app-release-unsigned.apk final_apk/LastWave-v${VERSION}-release-unsigned.apk
+            cp app/build/outputs/apk/release/app-release.apk final_apk/LastWave-v${VERSION}-release.apk
           fi
           ls -lh final_apk/
 
       - name: Verify APK signature
-        if: ${{ env.SIGNING_KEY != '' }}
         run: |
           SDKROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           APKSIGNER=$(find "$SDKROOT/build-tools" -maxdepth 2 -name apksigner 2>/dev/null | head -n1)

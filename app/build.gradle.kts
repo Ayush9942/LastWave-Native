@@ -329,7 +329,26 @@ android {
                 enableV2Signing = true
                 enableV3Signing = true
             } else {
-                // Testing override: allow unsigned release builds when no signing secrets are set.
+                // Never silently fall back to the debug key for a release
+                // variant. A release APK signed with the runner's random debug
+                // key installs once, then every future update fails with
+                // INSTALL_FAILED_UPDATE_INCOMPATIBLE (signature conflict) and
+                // forces the user to uninstall and lose their data. apksigner
+                // verify only proves *a* signature is valid, not whose it is,
+                // so we must refuse to produce the APK in the first place.
+                //
+                // Only fail when a release variant is actually being requested,
+                // so debug builds and unit tests keep working with no signing
+                // secrets present on a dev machine.
+                if (requestsRelease) {
+                    throw GradleException(
+                        "No release signing key found. Provide SIGNING_KEY (base64 " +
+                            "keystore) or RELEASE_STORE_FILE + RELEASE_STORE_PASSWORD + " +
+                            "RELEASE_KEY_ALIAS. Refusing to sign a release variant with " +
+                            "the debug key."
+                    )
+                }
+                initWith(getByName("debug"))
             }
         }
     }
@@ -360,13 +379,11 @@ android {
     nativeVaultCertPrefix = effectiveCertPrefix
     nativeVaultSecret = addonClientSecret
 
-    val hasReleaseSigning = releaseKeystoreFile != null && releaseKeystoreFile.exists() && storePasswordProp.isNotBlank()
-
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release_config")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
         create("rawRelease") {
@@ -374,7 +391,7 @@ android {
             isMinifyEnabled = false
             isShrinkResources = false
             // Raw variant — no code/resource shrinking, no ProGuard/R8
-            signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release_config") else signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release_config")
             // proguardFiles from initWith are ignored when minify is off
         }
         debug {
